@@ -136,17 +136,48 @@ def format_sales_orders_custom(input_path, output_path, selected_items, report_t
     wb_out.save(output_path)
 
 
-def format_by_client_grouped(input_path, output_path, selected_items, report_title, remove_empty=True):
+def format_by_client_grouped(
+    input_path,
+    output_path,
+    selected_items=None,
+    keyword=None,
+    exclude_keywords=None,
+    report_title='تقرير',
+    remove_empty=True
+):
+    """
+    يستخرج المواد المحددة (أو كل مادة تحتوي على كلمة مفتاحية مثل 'هريسة' مع استبعاد كلمات مثل 'علبة هريسة')
+    من ملف حركة المواد المطلوبة ويرتبها حسب المحل (اسم العميل) مع تجميع الكميات لكل محل ضمن كل مادة.
+    """
     wb_src = openpyxl.load_workbook(input_path, data_only=True)
     ws_src = wb_src.active
     header_row, col_item, col_client, col_qty = detect_sales_columns(ws_src)
 
-    grouped_data = {item: {} for item in selected_items}
-    grand_totals = {item: 0.0 for item in selected_items}
+    selected_set = set(selected_items) if selected_items else None
+    excluded_list = [kw for kw in (exclude_keywords or []) if kw]
+    grouped_data = {}
+    grand_totals = {}
+    ordered_items = []
+
+    if selected_items:
+        for item in selected_items:
+            grouped_data[item] = {}
+            grand_totals[item] = 0.0
+            ordered_items.append(item)
 
     for r in range(header_row + 1, ws_src.max_row + 1):
         item_val = str(ws_src.cell(row=r, column=col_item).value or '').strip()
-        if item_val not in selected_items:
+        if not item_val:
+            continue
+
+        if selected_set is not None:
+            matched = item_val in selected_set
+        elif keyword:
+            matched = keyword in item_val and not any(ex in item_val for ex in excluded_list)
+        else:
+            matched = not any(ex in item_val for ex in excluded_list)
+
+        if not matched:
             continue
 
         client_val = str(ws_src.cell(row=r, column=col_client).value or '').strip() or 'بدون محل'
@@ -163,6 +194,11 @@ def format_by_client_grouped(input_path, output_path, selected_items, report_tit
         if remove_empty and num_qty == 0:
             continue
 
+        if item_val not in grouped_data:
+            grouped_data[item_val] = {}
+            grand_totals[item_val] = 0.0
+            ordered_items.append(item_val)
+
         grouped_data[item_val][client_val] = grouped_data[item_val].get(client_val, 0.0) + num_qty
         grand_totals[item_val] += num_qty
 
@@ -175,7 +211,7 @@ def format_by_client_grouped(input_path, output_path, selected_items, report_tit
     row_types = {1: 'header'}
     current_row = 2
 
-    for item in selected_items:
+    for item in ordered_items:
         clients_dict = grouped_data.get(item, {})
         sorted_clients = sorted(clients_dict.keys(), key=lambda x: x.strip())
 
@@ -626,6 +662,20 @@ class App(ctk.CTk):
         if direct_print:
             print_excel_file(path_milk_halloumi)
 
+    def _export_hareesa_from_movement(self, file_path, output_dir, direct_print):
+        path_hareesa = os.path.join(output_dir, 'جاهز_للطباعة_هريسة_حركة_المواد.xlsx')
+        format_by_client_grouped(
+            file_path,
+            path_hareesa,
+            selected_items=None,
+            keyword='هريسة',
+            exclude_keywords=['علبة هريسة'],
+            report_title='هريسة',
+            remove_empty=self.chk_var.get()
+        )
+        if direct_print:
+            print_excel_file(path_hareesa)
+
     def process_files(self):
         if not self.current_files:
             return
@@ -687,7 +737,8 @@ class App(ctk.CTk):
                         print_excel_file(path_five)
 
                     self._export_milk_and_halloumi(file_path, output_dir, direct_print)
-                    processed_count += 3
+                    self._export_hareesa_from_movement(file_path, output_dir, direct_print)
+                    processed_count += 4
                 except Exception:
                     pass
 
