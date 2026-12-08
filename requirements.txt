@@ -1,2 +1,2 @@
+customtkinter
 openpyxl
-pyinstaller
