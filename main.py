@@ -287,6 +287,138 @@ def format_by_client_grouped(
     wb_out.save(output_path)
 
 
+def format_by_store_items_grouped(
+    input_path,
+    output_path,
+    keyword='هريسة',
+    exclude_keywords=None,
+    report_title='هريسة حسب المحل',
+    remove_empty=True
+):
+    """
+    يستخرج كل مادة تحتوي على كلمة مفتاحية (مثل 'هريسة' مع استبعاد 'علبة هريسة')
+    ويرتب النتائج حسب المحل (اسم العميل) بحيث تأتي جميع أصناف الهريسة الخاصة بكل محل
+    متتالية تحت بعضها مع مجموع لكل محل.
+    """
+    wb_src = openpyxl.load_workbook(input_path, data_only=True)
+    ws_src = wb_src.active
+    header_row, col_item, col_client, col_qty = detect_sales_columns(ws_src)
+
+    excluded_list = [kw for kw in (exclude_keywords or []) if kw]
+    store_items = {}
+
+    for r in range(header_row + 1, ws_src.max_row + 1):
+        item_val = str(ws_src.cell(row=r, column=col_item).value or '').strip()
+        if not item_val:
+            continue
+
+        matched = (keyword in item_val if keyword else True) and not any(ex in item_val for ex in excluded_list)
+        if not matched:
+            continue
+
+        client_val = str(ws_src.cell(row=r, column=col_client).value or '').strip() or 'بدون محل'
+        qty_val = ws_src.cell(row=r, column=col_qty).value
+
+        if remove_empty and (qty_val is None or str(qty_val).strip() in ['', '0', 'None', '0.0']):
+            continue
+
+        try:
+            num_qty = float(qty_val)
+        except (ValueError, TypeError):
+            num_qty = 0.0
+
+        if remove_empty and num_qty == 0:
+            continue
+
+        if client_val not in store_items:
+            store_items[client_val] = {}
+        store_items[client_val][item_val] = store_items[client_val].get(item_val, 0.0) + num_qty
+
+    wb_out = openpyxl.Workbook()
+    ws_out = wb_out.active
+    ws_out.title = report_title
+    ws_out.views.sheetView[0].rightToLeft = True
+    ws_out.append(['اسم العميل', 'المادة', 'الكمية'])
+
+    row_types = {1: 'header'}
+    current_row = 2
+
+    sorted_stores = sorted(store_items.keys(), key=lambda x: x.strip())
+    for store in sorted_stores:
+        items_dict = store_items[store]
+        store_total = 0.0
+
+        for item_name, qty in items_dict.items():
+            qty_clean = int(qty) if float(qty).is_integer() else round(qty, 2)
+            ws_out.append([store, item_name, qty_clean])
+            row_types[current_row] = 'body'
+            current_row += 1
+            store_total += qty
+
+        if items_dict:
+            sum_clean = int(store_total) if float(store_total).is_integer() else round(store_total, 2)
+            ws_out.append([store, f'مجموع {store}', sum_clean])
+            row_types[current_row] = 'subtotal'
+            current_row += 1
+
+            ws_out.append([])
+            row_types[current_row] = 'spacer'
+            current_row += 1
+
+    if row_types.get(current_row - 1) == 'spacer':
+        ws_out.delete_rows(current_row - 1, 1)
+        row_types.pop(current_row - 1, None)
+        current_row -= 1
+
+    font_header = Font(name='Arial', size=12, bold=True, color='FFFFFF')
+    font_body = Font(name='Arial', size=11, bold=True, color='000000')
+    font_total = Font(name='Arial', size=12, bold=True, color='000000')
+    fill_header = PatternFill(start_color='000000', end_color='000000', fill_type='solid')
+    fill_zebra = PatternFill(start_color='F2F2F2', end_color='F2F2F2', fill_type='solid')
+    fill_total = PatternFill(start_color='E2E2E2', end_color='E2E2E2', fill_type='solid')
+    thin_side = Side(style='thin', color='000000')
+    double_side = Side(style='double', color='000000')
+    border_all = Border(left=thin_side, right=thin_side, top=thin_side, bottom=thin_side)
+    border_total = Border(left=thin_side, right=thin_side, top=thin_side, bottom=double_side)
+    center_alignment = Alignment(horizontal='center', vertical='center', wrap_text=True)
+
+    ws_out.row_dimensions[1].height = 28
+    for r in range(1, ws_out.max_row + 1):
+        rtype = row_types.get(r, 'body')
+        if rtype == 'spacer':
+            ws_out.row_dimensions[r].height = 10
+            continue
+        ws_out.row_dimensions[r].height = 25 if r > 1 else 28
+
+        for c in range(1, 4):
+            cell = ws_out.cell(row=r, column=c)
+            cell.alignment = center_alignment
+            if rtype == 'header':
+                cell.font = font_header
+                cell.border = border_all
+                cell.fill = fill_header
+            elif rtype == 'subtotal':
+                cell.font = font_total
+                cell.border = border_total
+                cell.fill = fill_total
+            else:
+                cell.font = font_body
+                cell.border = border_all
+                if r % 2 == 0:
+                    cell.fill = fill_zebra
+
+    ws_out.column_dimensions['A'].width = 18
+    ws_out.column_dimensions['B'].width = 18
+    ws_out.column_dimensions['C'].width = 8
+    ws_out.page_margins.left = ws_out.page_margins.right = 0.0
+    ws_out.page_margins.top = ws_out.page_margins.bottom = 0.01
+    ws_out.page_setup.orientation = ws_out.ORIENTATION_PORTRAIT
+    ws_out.sheet_properties.pageSetUpPr.fitToPage = True
+    ws_out.page_setup.fitToWidth = 1
+    ws_out.page_setup.fitToHeight = 1
+    wb_out.save(output_path)
+
+
 def format_standard_two_column_sheet(input_path, output_path, report_title):
     wb_src = openpyxl.load_workbook(input_path, data_only=True)
     ws_src = wb_src.active
@@ -630,181 +762,3 @@ class App(ctk.CTk):
             elif 'مستودع' in filename or 'جاهز' in filename or 'warehouse' in filename:
                 return 'مستودع الجاهز'
             elif 'فرن' in filename or 'oven' in filename:
-                return 'ورقة الفرن'
-            elif 'مبيع' in filename or 'طلبات' in filename or 'محلاية' in filename or 'حركة' in filename:
-                return 'محلاية + خمس مواد'
-            else:
-                wb = openpyxl.load_workbook(file_path, data_only=True)
-                if 'تأثير الطلبيات على المخزون' in wb.sheetnames:
-                    if 'رأسية التقرير' in wb.sheetnames:
-                        ws_head = wb['رأسية التقرير']
-                        for r in range(1, 4):
-                            val = str(ws_head.cell(row=r, column=2).value or '').lower()
-                            if 'هرايس' in val:
-                                return 'هرايس بانواعها'
-                            elif 'مستودع' in val:
-                                return 'مستودع الجاهز'
-                    return 'ورقة الفرن'
-                else:
-                    return 'محلاية + خمس مواد'
-        except Exception:
-            return 'محلاية + خمس مواد'
-
-    def _export_milk_and_halloumi(self, file_path, output_dir, direct_print):
-        path_milk_halloumi = os.path.join(output_dir, 'جاهز_للطباعة_حليب_مطبوخ_وجبنة_حلوم.xlsx')
-        format_by_client_grouped(
-            file_path,
-            path_milk_halloumi,
-            selected_items=['حليب مطبوخ', 'جبنة حلوم'],
-            report_title='حليب مطبوخ وجبنة حلوم',
-            remove_empty=self.chk_var.get()
-        )
-        if direct_print:
-            print_excel_file(path_milk_halloumi)
-
-    def _export_hareesa_from_movement(self, file_path, output_dir, direct_print):
-        path_hareesa = os.path.join(output_dir, 'جاهز_للطباعة_هريسة_حركة_المواد.xlsx')
-        format_by_client_grouped(
-            file_path,
-            path_hareesa,
-            selected_items=None,
-            keyword='هريسة',
-            exclude_keywords=['علبة هريسة'],
-            report_title='هريسة',
-            remove_empty=self.chk_var.get()
-        )
-        if direct_print:
-            print_excel_file(path_hareesa)
-
-    def process_files(self):
-        if not self.current_files:
-            return
-        desktop_path = os.path.join(os.path.expanduser('~'), 'Desktop')
-        output_dir = os.path.join(desktop_path, 'جاهز للطباعه')
-        os.makedirs(output_dir, exist_ok=True)
-        direct_print = self.direct_print_var.get()
-        processed_count = 0
-        manual_type = self.file_type_var.get()
-
-        for file_path in self.current_files:
-            detected_type = manual_type if manual_type != 'تعرّف تلقائي' else self.auto_detect_type(file_path)
-
-            if detected_type in ['ورقة الفرن', 'هرايس بانواعها', 'مستودع الجاهز']:
-                try:
-                    if detected_type == 'هرايس بانواعها':
-                        out_name = 'جاهز_للطباعة_هرايس.xlsx'
-                    elif detected_type == 'مستودع الجاهز':
-                        out_name = 'جاهز_للطباعة_مستودع_الجاهز.xlsx'
-                    else:
-                        out_name = 'جاهز_للطباعة_ورقة_الفرن.xlsx'
-
-                    save_path = os.path.join(output_dir, out_name)
-                    format_standard_two_column_sheet(file_path, save_path, detected_type)
-                    if direct_print:
-                        print_excel_file(save_path)
-                    processed_count += 1
-                except Exception:
-                    continue
-            elif detected_type == 'حليب مطبوخ وجبنة حلوم':
-                try:
-                    self._export_milk_and_halloumi(file_path, output_dir, direct_print)
-                    processed_count += 1
-                except Exception:
-                    continue
-            elif detected_type == 'محلاية + خمس مواد':
-                try:
-                    path_both = os.path.join(output_dir, 'جاهز_للطباعة_محلاية_وغريبة.xlsx')
-                    format_sales_orders_custom(
-                        file_path,
-                        path_both,
-                        selected_items=['محلاية', 'غريبة بالقشطة'],
-                        report_title='محلاية + غريبة',
-                        remove_empty=self.chk_var.get()
-                    )
-                    if direct_print:
-                        print_excel_file(path_both)
-
-                    five_items_set = {'كنافة ناعمة', 'غاز سائل كبير', 'كريمة', 'عش لحمة نية', 'عش البلبل فستق نية'}
-                    path_five = os.path.join(output_dir, 'جاهز_للطباعة_خمس_مواد.xlsx')
-                    format_sales_orders_custom(
-                        file_path,
-                        path_five,
-                        selected_items=five_items_set,
-                        report_title='خمس مواد',
-                        remove_empty=self.chk_var.get()
-                    )
-                    if direct_print:
-                        print_excel_file(path_five)
-
-                    self._export_milk_and_halloumi(file_path, output_dir, direct_print)
-                    self._export_hareesa_from_movement(file_path, output_dir, direct_print)
-                    processed_count += 4
-                except Exception:
-                    pass
-
-        msg = f'تمت معالجة وإخراج جميع الملفات بنجاح تام ({processed_count} ملف)!\nموجودة الآن على سطح المكتب داخل مجلد (جاهز للطباعه).'
-        if direct_print:
-            msg += '\nوتم إرسالها للطباعة المباشرة على الطابعة الحرارية.'
-        messagebox.showinfo('نجاح تام', msg)
-
-    def load_txt_files_dialog(self):
-        file_paths = filedialog.askopenfilenames(filetypes=[('Excel Files', '*.xlsx *.xls')])
-        if not file_paths:
-            return
-        self.txt_converter_files = list(file_paths)
-        self.lbl_txt_status.configure(
-            text=f'تم اختيار {len(self.txt_converter_files)} ملف للتحويل',
-            text_color='#15803D'
-        )
-        self._set_button_enabled(self.btn_txt_convert, True)
-
-    def convert_to_txt_files(self):
-        if not self.txt_converter_files:
-            return
-
-        success_count = 0
-        failed_files = []
-
-        for file_path in self.txt_converter_files:
-            file_name = os.path.basename(file_path)
-            try:
-                wb = openpyxl.load_workbook(file_path, data_only=True)
-                ws = wb.active
-
-                source_dir = os.path.dirname(file_path)
-                base_name = os.path.splitext(file_name)[0]
-                out_txt_path = os.path.join(source_dir, f'{base_name}.txt')
-
-                with open(out_txt_path, 'w', encoding='utf-16') as f:
-                    for row in ws.iter_rows(values_only=True):
-                        if any(v is not None and str(v).strip() != '' for v in row):
-                            row_vals = [format_txt_cell(v) for v in row]
-                            f.write('\t'.join(row_vals) + '\n')
-
-                success_count += 1
-            except Exception as e:
-                failed_files.append(f'- {file_name}: {str(e)}')
-
-        self.lbl_txt_status.configure(
-            text='لم يتم اختيار أي ملف للتحويل إلى TXT',
-            text_color='#64748B'
-        )
-        self.txt_converter_files = []
-        self._set_button_enabled(self.btn_txt_convert, False)
-
-        if not failed_files:
-            messagebox.showinfo(
-                'نجاح التحويل',
-                f'تم تحويل {success_count} ملف بنجاح!\nتم حفظ ملفات TXT في نفس مجلد ملفات الإكسل الأصلية.'
-            )
-        else:
-            errors_text = '\n'.join(failed_files)
-            messagebox.showwarning(
-                'اكتمل التحويل مع ملاحظات',
-                f'تم تحويل {success_count} ملف بنجاح، وفشل {len(failed_files)} ملف:\n\n{errors_text}'
-            )
-
-
-if __name__ == '__main__':
-    app = App()
-    app.mainloop()
