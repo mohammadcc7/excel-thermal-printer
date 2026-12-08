@@ -1,11 +1,12 @@
 import os
 import sys
+import platform
+import subprocess
 import tkinter as tk
-from tkinter import filedialog, messagebox, ttk
+from tkinter import filedialog, messagebox
+import customtkinter as ctk
 import openpyxl
 from openpyxl.styles import Font, Alignment, Border, Side, PatternFill
-import subprocess
-import platform
 
 
 def format_txt_cell(v):
@@ -25,18 +26,6 @@ def format_txt_cell(v):
     except ValueError:
         pass
     return text
-
-
-def format_number_clean(val):
-    if val is None or str(val).strip() == '':
-        return 0
-    try:
-        num = float(val)
-        if num.is_integer():
-            return int(num)
-        return round(num, 2)
-    except (ValueError, TypeError):
-        return val
 
 
 def detect_sales_columns(ws_src):
@@ -148,15 +137,10 @@ def format_sales_orders_custom(input_path, output_path, selected_items, report_t
 
 
 def format_by_client_grouped(input_path, output_path, selected_items, report_title, remove_empty=True):
-    """
-    يستخرج المواد المحددة من ملف حركة المواد المطلوبة ويرتبها حسب المحل (اسم العميل)
-    مع تجميع الكميات لكل محل ضمن كل مادة وإضافة مجموع عام لكل مادة في النهاية.
-    """
     wb_src = openpyxl.load_workbook(input_path, data_only=True)
     ws_src = wb_src.active
     header_row, col_item, col_client, col_qty = detect_sales_columns(ws_src)
 
-    # {item_name: {client_name: qty}}
     grouped_data = {item: {} for item in selected_items}
     grand_totals = {item: 0.0 for item in selected_items}
 
@@ -191,7 +175,6 @@ def format_by_client_grouped(input_path, output_path, selected_items, report_tit
     row_types = {1: 'header'}
     current_row = 2
 
-    # الفرز حسب المحل (اسم العميل) لكل مادة
     for item in selected_items:
         clients_dict = grouped_data.get(item, {})
         sorted_clients = sorted(clients_dict.keys(), key=lambda x: x.strip())
@@ -210,12 +193,10 @@ def format_by_client_grouped(input_path, output_path, selected_items, report_tit
             row_types[current_row] = 'subtotal'
             current_row += 1
 
-            # فاصل بسيط بين المادتين إن وُجدت بيانات لكليهما
             ws_out.append([])
             row_types[current_row] = 'spacer'
             current_row += 1
 
-    # إزالة الفاصل الأخير إن وُجد
     if row_types.get(current_row - 1) == 'spacer':
         ws_out.delete_rows(current_row - 1, 1)
         row_types.pop(current_row - 1, None)
@@ -349,30 +330,86 @@ def print_excel_file(file_path):
         return str(e)
 
 
-class App:
-    def __init__(self, root):
-        self.root = root
-        self.root.title('منسق طلبات الأمين الحراري الشامل (مع محول TXT)')
-        self.root.geometry('620x560')
-        self.root.resizable(False, False)
+ctk.set_appearance_mode('light')
+ctk.set_default_color_theme('blue')
+
+
+class App(ctk.CTk):
+    FONT_FAMILY = 'Tahoma'
+
+    def __init__(self):
+        super().__init__()
+        self.title('منسق طلبات الأمين الحراري الشامل')
+        self.geometry('660x640')
+        self.resizable(False, False)
+        self.configure(fg_color='#F1F5F9')
 
         self.current_files = []
         self.txt_converter_files = []
 
-        # --- قسم منسق طلبات الأمين (البرنامج الرئيسي) ---
-        lbl_title = tk.Label(root, text='منسق ملفات الأمين للطابعة الحرارية (8سم)', font=('Arial', 13, 'bold'))
-        lbl_title.pack(pady=8)
+        self._build_ui()
 
-        frame_controls = tk.LabelFrame(root, text='إعدادات ومعالجة التقارير الحرارية', font=('Arial', 10, 'bold'))
-        frame_controls.pack(fill='x', padx=15, pady=5)
+    def _font(self, size, weight='normal'):
+        return ctk.CTkFont(family=self.FONT_FAMILY, size=size, weight=weight)
 
-        frame_type = tk.Frame(frame_controls)
-        frame_type.pack(pady=5, fill='x', padx=10)
-        tk.Label(frame_type, text='نوع التقرير:', font=('Arial', 10, 'bold')).pack(side='right', padx=5)
-        self.file_type_var = tk.StringVar(value='تعرّف تلقائي')
-        self.combo_type = ttk.Combobox(
-            frame_type,
-            textvariable=self.file_type_var,
+    def _build_ui(self):
+        # ترويسة البرنامج
+        header_card = ctk.CTkFrame(
+            self,
+            fg_color='#0F172A',
+            corner_radius=14,
+            border_width=0
+        )
+        header_card.pack(fill='x', padx=18, pady=(16, 10))
+
+        lbl_title = ctk.CTkLabel(
+            header_card,
+            text='منسق ملفات الأمين للطابعة الحرارية (8 سم)',
+            font=self._font(18, 'bold'),
+            text_color='#FFFFFF'
+        )
+        lbl_title.pack(pady=(12, 2))
+
+        lbl_subtitle = ctk.CTkLabel(
+            header_card,
+            text='إعداد التقارير الحرارية ومحول ملفات Excel إلى TXT بترميز Unicode',
+            font=self._font(12),
+            text_color='#CBD5E1'
+        )
+        lbl_subtitle.pack(pady=(0, 12))
+
+        # بطاقة التقارير الحرارية
+        thermal_card = ctk.CTkFrame(
+            self,
+            fg_color='#FFFFFF',
+            corner_radius=14,
+            border_width=1,
+            border_color='#E2E8F0'
+        )
+        thermal_card.pack(fill='x', padx=18, pady=6)
+
+        ctk.CTkLabel(
+            thermal_card,
+            text='إعدادات ومعالجة التقارير الحرارية',
+            font=self._font(14, 'bold'),
+            text_color='#0F172A'
+        ).pack(anchor='e', padx=16, pady=(12, 6))
+
+        # صف نوع التقرير
+        type_row = ctk.CTkFrame(thermal_card, fg_color='transparent')
+        type_row.pack(fill='x', padx=16, pady=4)
+
+        ctk.CTkLabel(
+            type_row,
+            text='نوع التقرير:',
+            font=self._font(13, 'bold'),
+            text_color='#334155'
+        ).pack(side='right', padx=(8, 0))
+
+        self.file_type_var = ctk.StringVar(value='تعرّف تلقائي')
+        self.combo_type = ctk.CTkComboBox(
+            type_row,
+            variable=self.file_type_var,
             values=[
                 'تعرّف تلقائي',
                 'محلاية + خمس مواد',
@@ -382,45 +419,145 @@ class App:
                 'مستودع الجاهز'
             ],
             state='readonly',
-            font=('Arial', 10, 'bold'),
-            width=24
+            width=230,
+            height=34,
+            corner_radius=8,
+            font=self._font(12, 'bold'),
+            dropdown_font=self._font(12),
+            fg_color='#F8FAFC',
+            border_color='#CBD5E1',
+            button_color='#2563EB',
+            button_hover_color='#1D4ED8',
+            text_color='#0F172A'
         )
-        self.combo_type.pack(side='right', padx=5)
+        self.combo_type.pack(side='right')
 
-        self.chk_var = tk.BooleanVar(value=True)
-        chk = tk.Checkbutton(frame_controls, text='حذف الصفوف فارغة/صفرية الكمية تلقائياً', variable=self.chk_var, font=('Arial', 9))
-        chk.pack(anchor='e', padx=15, pady=2)
+        # خيارات المعالجة والطباعة
+        self.chk_var = ctk.BooleanVar(value=True)
+        chk_empty = ctk.CTkCheckBox(
+            thermal_card,
+            text='حذف الصفوف الفارغة أو صفرية الكمية تلقائياً',
+            variable=self.chk_var,
+            font=self._font(12),
+            text_color='#334155',
+            fg_color='#2563EB',
+            hover_color='#1D4ED8',
+            corner_radius=6
+        )
+        chk_empty.pack(anchor='e', padx=16, pady=(8, 4))
 
-        self.direct_print_var = tk.BooleanVar(value=False)
-        chk_print = tk.Checkbutton(frame_controls, text='إرسال الملفات للطابعة الحرارية مباشرة بعد إنتاجها', variable=self.direct_print_var, font=('Arial', 9, 'bold'), fg='#d9534f')
-        chk_print.pack(anchor='e', padx=15, pady=2)
+        self.direct_print_var = ctk.BooleanVar(value=False)
+        chk_print = ctk.CTkCheckBox(
+            thermal_card,
+            text='إرسال الملفات للطابعة الحرارية مباشرة بعد إنتاجها',
+            variable=self.direct_print_var,
+            font=self._font(12, 'bold'),
+            text_color='#B91C1C',
+            fg_color='#DC2626',
+            hover_color='#B91C1C',
+            corner_radius=6
+        )
+        chk_print.pack(anchor='e', padx=16, pady=(4, 10))
 
-        frame_btns = tk.Frame(root)
-        frame_btns.pack(pady=8)
-        btn_select = tk.Button(frame_btns, text='📂 اختر ملف أو عدة ملفات Excel', font=('Arial', 10, 'bold'), bg='#007bff', fg='white', padx=10, pady=5, command=self.load_files_dialog)
-        btn_select.pack(side='left', padx=5)
+        # أزرار اختيار ومعالجة التقارير
+        thermal_actions = ctk.CTkFrame(thermal_card, fg_color='transparent')
+        thermal_actions.pack(fill='x', padx=16, pady=(2, 6))
 
-        self.lbl_files_status = tk.Label(root, text='لم يتم اختيار أي ملف للتقارير الحرارية', font=('Arial', 9), fg='gray')
-        self.lbl_files_status.pack(pady=2)
+        btn_select = ctk.CTkButton(
+            thermal_actions,
+            text='اختيار ملفات Excel (واحد أو أكثر)',
+            font=self._font(13, 'bold'),
+            height=38,
+            corner_radius=9,
+            fg_color='#2563EB',
+            hover_color='#1D4ED8',
+            text_color='#FFFFFF',
+            command=self.load_files_dialog
+        )
+        btn_select.pack(fill='x')
 
-        self.btn_process = tk.Button(root, text='⚡ معالجة واستخراج جميع الملفات إلى مجلد سطح المكتب', font=('Arial', 11, 'bold'), bg='#28a745', fg='white', padx=15, pady=7, state='disabled', command=self.process_files)
-        self.btn_process.pack(pady=8)
+        self.lbl_files_status = ctk.CTkLabel(
+            thermal_card,
+            text='لم يتم اختيار أي ملف للتقارير الحرارية',
+            font=self._font(12),
+            text_color='#64748B'
+        )
+        self.lbl_files_status.pack(pady=(6, 4))
 
-        # --- قسم أداة تحويل Excel إلى TXT (Unicode) ---
-        frame_txt_tool = tk.LabelFrame(root, text='أداة محول ملفات Excel إلى TXT (Unicode)', font=('Arial', 10, 'bold'), fg='#0056b3')
-        frame_txt_tool.pack(fill='x', padx=15, pady=10)
+        self.btn_process = ctk.CTkButton(
+            thermal_card,
+            text='معالجة واستخراج الملفات إلى سطح المكتب',
+            font=self._font(13, 'bold'),
+            height=40,
+            corner_radius=9,
+            fg_color='#16A34A',
+            hover_color='#15803D',
+            text_color='#FFFFFF',
+            fg_color_disabled='#E2E8F0',
+            text_color_disabled='#94A3B8',
+            state='disabled',
+            command=self.process_files
+        )
+        self.btn_process.pack(fill='x', padx=16, pady=(2, 14))
 
-        self.lbl_txt_status = tk.Label(frame_txt_tool, text='لم يتم اختيار أي ملف للتحويل', font=('Arial', 9), fg='gray')
-        self.lbl_txt_status.pack(pady=3)
+        # بطاقة أداة تحويل Excel إلى TXT
+        txt_card = ctk.CTkFrame(
+            self,
+            fg_color='#FFFFFF',
+            corner_radius=14,
+            border_width=1,
+            border_color='#E2E8F0'
+        )
+        txt_card.pack(fill='x', padx=18, pady=(6, 16))
 
-        frame_txt_btns = tk.Frame(frame_txt_tool)
-        frame_txt_btns.pack(pady=6)
+        ctk.CTkLabel(
+            txt_card,
+            text='أداة تحويل ملفات Excel إلى TXT (Unicode)',
+            font=self._font(14, 'bold'),
+            text_color='#0F172A'
+        ).pack(anchor='e', padx=16, pady=(12, 4))
 
-        btn_txt_select = tk.Button(frame_txt_btns, text='📂 (واحدة أو أكثر) Excel اختر ملفات', font=('Arial', 10, 'bold'), bg='#28a745', fg='white', padx=10, pady=5, command=self.load_txt_files_dialog)
-        btn_txt_select.pack(side='left', padx=5)
+        self.lbl_txt_status = ctk.CTkLabel(
+            txt_card,
+            text='لم يتم اختيار أي ملف للتحويل إلى TXT',
+            font=self._font(12),
+            text_color='#64748B'
+        )
+        self.lbl_txt_status.pack(pady=(2, 8))
 
-        self.btn_txt_convert = tk.Button(frame_txt_btns, text='🔄 TXT (Unicode) تحويل الملفات إلى', font=('Arial', 10, 'bold'), bg='#007bff', fg='white', padx=10, pady=5, state='disabled', command=self.convert_to_txt_files)
-        self.btn_txt_convert.pack(side='left', padx=5)
+        txt_btns_row = ctk.CTkFrame(txt_card, fg_color='transparent')
+        txt_btns_row.pack(fill='x', padx=16, pady=(0, 14))
+        txt_btns_row.grid_columnconfigure(0, weight=1)
+        txt_btns_row.grid_columnconfigure(1, weight=1)
+
+        btn_txt_select = ctk.CTkButton(
+            txt_btns_row,
+            text='اختيار ملفات Excel للتحويل',
+            font=self._font(12, 'bold'),
+            height=38,
+            corner_radius=9,
+            fg_color='#0284C7',
+            hover_color='#0369A1',
+            text_color='#FFFFFF',
+            command=self.load_txt_files_dialog
+        )
+        btn_txt_select.grid(row=0, column=0, padx=(0, 6), sticky='ew')
+
+        self.btn_txt_convert = ctk.CTkButton(
+            txt_btns_row,
+            text='تحويل إلى TXT (Unicode)',
+            font=self._font(12, 'bold'),
+            height=38,
+            corner_radius=9,
+            fg_color='#16A34A',
+            hover_color='#15803D',
+            text_color='#FFFFFF',
+            fg_color_disabled='#E2E8F0',
+            text_color_disabled='#94A3B8',
+            state='disabled',
+            command=self.convert_to_txt_files
+        )
+        self.btn_txt_convert.grid(row=0, column=1, padx=(6, 0), sticky='ew')
 
     def load_files_dialog(self):
         file_paths = filedialog.askopenfilenames(filetypes=[('Excel Files', '*.xlsx *.xls')])
@@ -430,13 +567,16 @@ class App:
 
     def handle_loaded_files(self, file_paths):
         self.current_files = file_paths
-        self.lbl_files_status.config(text=f'تم اختيار {len(file_paths)} ملف للمعالجة', fg='green')
+        self.lbl_files_status.configure(
+            text=f'تم اختيار {len(file_paths)} ملف للمعالجة',
+            text_color='#15803D'
+        )
         if len(file_paths) == 1:
             detected = self.auto_detect_type(file_paths[0])
             self.file_type_var.set(detected)
         else:
             self.file_type_var.set('تعرّف تلقائي')
-        self.btn_process.config(state='normal')
+        self.btn_process.configure(state='normal')
 
     def auto_detect_type(self, file_path):
         try:
@@ -467,6 +607,18 @@ class App:
                     return 'محلاية + خمس مواد'
         except Exception:
             return 'محلاية + خمس مواد'
+
+    def _export_milk_and_halloumi(self, file_path, output_dir, direct_print):
+        path_milk_halloumi = os.path.join(output_dir, 'جاهز_للطباعة_حليب_مطبوخ_وجبنة_حلوم.xlsx')
+        format_by_client_grouped(
+            file_path,
+            path_milk_halloumi,
+            selected_items=['حليب مطبوخ', 'جبنة حلوم'],
+            report_title='حليب مطبوخ وجبنة حلوم',
+            remove_empty=self.chk_var.get()
+        )
+        if direct_print:
+            print_excel_file(path_milk_halloumi)
 
     def process_files(self):
         if not self.current_files:
@@ -499,32 +651,37 @@ class App:
                     continue
             elif detected_type == 'حليب مطبوخ وجبنة حلوم':
                 try:
-                    path_milk_halloumi = os.path.join(output_dir, 'جاهز_للطباعة_حليب_مطبوخ_وجبنة_حلوم.xlsx')
-                    format_by_client_grouped(
-                        file_path,
-                        path_milk_halloumi,
-                        selected_items=['حليب مطبوخ', 'جبنة حلوم'],
-                        report_title='حليب مطبوخ وجبنة حلوم',
-                        remove_empty=self.chk_var.get()
-                    )
-                    if direct_print:
-                        print_excel_file(path_milk_halloumi)
+                    self._export_milk_and_halloumi(file_path, output_dir, direct_print)
                     processed_count += 1
                 except Exception:
                     continue
             elif detected_type == 'محلاية + خمس مواد':
                 try:
                     path_both = os.path.join(output_dir, 'جاهز_للطباعة_محلاية_وغريبة.xlsx')
-                    format_sales_orders_custom(file_path, path_both, selected_items=['محلاية', 'غريبة بالقشطة'], report_title='محلاية + غريبة', remove_empty=self.chk_var.get())
+                    format_sales_orders_custom(
+                        file_path,
+                        path_both,
+                        selected_items=['محلاية', 'غريبة بالقشطة'],
+                        report_title='محلاية + غريبة',
+                        remove_empty=self.chk_var.get()
+                    )
                     if direct_print:
                         print_excel_file(path_both)
 
                     five_items_set = {'كنافة ناعمة', 'غاز سائل كبير', 'كريمة', 'عش لحمة نية', 'عش البلبل فستق نية'}
                     path_five = os.path.join(output_dir, 'جاهز_للطباعة_خمس_مواد.xlsx')
-                    format_sales_orders_custom(file_path, path_five, selected_items=five_items_set, report_title='خمس مواد', remove_empty=self.chk_var.get())
+                    format_sales_orders_custom(
+                        file_path,
+                        path_five,
+                        selected_items=five_items_set,
+                        report_title='خمس مواد',
+                        remove_empty=self.chk_var.get()
+                    )
                     if direct_print:
                         print_excel_file(path_five)
-                    processed_count += 2
+
+                    self._export_milk_and_halloumi(file_path, output_dir, direct_print)
+                    processed_count += 3
                 except Exception:
                     pass
 
@@ -538,15 +695,15 @@ class App:
         if not file_paths:
             return
         self.txt_converter_files = list(file_paths)
-        self.lbl_txt_status.config(text=f'تم اختيار {len(self.txt_converter_files)} ملف للتحويل', fg='green')
-        self.btn_txt_convert.config(state='normal')
+        self.lbl_txt_status.configure(
+            text=f'تم اختيار {len(self.txt_converter_files)} ملف للتحويل',
+            text_color='#15803D'
+        )
+        self.btn_txt_convert.configure(state='normal')
 
     def convert_to_txt_files(self):
         if not self.txt_converter_files:
             return
-        desktop_path = os.path.join(os.path.expanduser('~'), 'Desktop')
-        output_dir = os.path.join(desktop_path, 'ملفات_TXT_الأمين')
-        os.makedirs(output_dir, exist_ok=True)
 
         success_count = 0
         failed_files = []
@@ -557,8 +714,9 @@ class App:
                 wb = openpyxl.load_workbook(file_path, data_only=True)
                 ws = wb.active
 
+                source_dir = os.path.dirname(file_path)
                 base_name = os.path.splitext(file_name)[0]
-                out_txt_path = os.path.join(output_dir, f'{base_name}.txt')
+                out_txt_path = os.path.join(source_dir, f'{base_name}.txt')
 
                 with open(out_txt_path, 'w', encoding='utf-16') as f:
                     for row in ws.iter_rows(values_only=True):
@@ -570,14 +728,17 @@ class App:
             except Exception as e:
                 failed_files.append(f'- {file_name}: {str(e)}')
 
-        self.lbl_txt_status.config(text='لم يتم اختيار أي ملف للتحويل', fg='gray')
+        self.lbl_txt_status.configure(
+            text='لم يتم اختيار أي ملف للتحويل إلى TXT',
+            text_color='#64748B'
+        )
         self.txt_converter_files = []
-        self.btn_txt_convert.config(state='disabled')
+        self.btn_txt_convert.configure(state='disabled')
 
         if not failed_files:
             messagebox.showinfo(
                 'نجاح التحويل',
-                f'تم تحويل {success_count} ملف بنجاح!\nموجودة الآن في مجلد (ملفات_TXT_الأمين) على سطح المكتب.'
+                f'تم تحويل {success_count} ملف بنجاح!\nتم حفظ ملفات TXT في نفس مجلد ملفات الإكسل الأصلية.'
             )
         else:
             errors_text = '\n'.join(failed_files)
@@ -588,6 +749,5 @@ class App:
 
 
 if __name__ == '__main__':
-    root = tk.Tk()
-    app = App(root)
-    root.mainloop()
+    app = App()
+    app.mainloop()
