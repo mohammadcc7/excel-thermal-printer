@@ -49,6 +49,67 @@ def detect_sales_columns(ws_src):
     return header_row, col_item, col_client, col_qty
 
 
+def _apply_three_col_thermal_styles(ws_out, row_types, col_widths=(24, 24, 12)):
+    font_banner = Font(name='Arial', size=18, bold=True, color='FFFFFF')
+    font_header = Font(name='Arial', size=18, bold=True, color='FFFFFF')
+    font_body = Font(name='Arial', size=18, bold=True, color='000000')
+    font_total = Font(name='Arial', size=18, bold=True, color='000000')
+
+    fill_banner = PatternFill(start_color='1E293B', end_color='1E293B', fill_type='solid')
+    fill_header = PatternFill(start_color='000000', end_color='000000', fill_type='solid')
+    fill_zebra = PatternFill(start_color='F2F2F2', end_color='F2F2F2', fill_type='solid')
+    fill_total = PatternFill(start_color='E2E2E2', end_color='E2E2E2', fill_type='solid')
+
+    thin_side = Side(style='thin', color='000000')
+    double_side = Side(style='double', color='000000')
+    border_all = Border(left=thin_side, right=thin_side, top=thin_side, bottom=thin_side)
+    border_total = Border(left=thin_side, right=thin_side, top=thin_side, bottom=double_side)
+    center_alignment = Alignment(horizontal='center', vertical='center', wrap_text=True)
+
+    for r in range(1, ws_out.max_row + 1):
+        rtype = row_types.get(r, 'body')
+        if rtype == 'spacer':
+            ws_out.row_dimensions[r].height = 12
+            continue
+        elif rtype == 'banner':
+            ws_out.row_dimensions[r].height = 38
+            for c in range(1, 4):
+                cell = ws_out.cell(row=r, column=c)
+                cell.font = font_banner
+                cell.fill = fill_banner
+                cell.alignment = center_alignment
+                cell.border = border_all
+            continue
+
+        ws_out.row_dimensions[r].height = 36 if rtype == 'header' else 34
+        for c in range(1, 4):
+            cell = ws_out.cell(row=r, column=c)
+            cell.alignment = center_alignment
+            if rtype == 'header':
+                cell.font = font_header
+                cell.border = border_all
+                cell.fill = fill_header
+            elif rtype == 'total':
+                cell.font = font_total
+                cell.border = border_total
+                cell.fill = fill_total
+            else:
+                cell.font = font_body
+                cell.border = border_all
+                if r % 2 == 0:
+                    cell.fill = fill_zebra
+
+    ws_out.column_dimensions['A'].width = col_widths[0]
+    ws_out.column_dimensions['B'].width = col_widths[1]
+    ws_out.column_dimensions['C'].width = col_widths[2]
+    ws_out.page_margins.left = ws_out.page_margins.right = 0.0
+    ws_out.page_margins.top = ws_out.page_margins.bottom = 0.01
+    ws_out.page_setup.orientation = ws_out.ORIENTATION_PORTRAIT
+    ws_out.sheet_properties.pageSetUpPr.fitToPage = True
+    ws_out.page_setup.fitToWidth = 1
+    ws_out.page_setup.fitToHeight = 1
+
+
 def format_sales_orders_custom(input_path, output_path, selected_items, report_title, remove_empty=True):
     wb_src = openpyxl.load_workbook(input_path, data_only=True)
     ws_src = wb_src.active
@@ -56,9 +117,15 @@ def format_sales_orders_custom(input_path, output_path, selected_items, report_t
 
     wb_out = openpyxl.Workbook()
     ws_out = wb_out.active
-    ws_out.title = report_title
+    ws_out.title = report_title[:31]
     ws_out.views.sheetView[0].rightToLeft = True
+
+    ws_out.merge_cells('A1:C1')
+    ws_out['A1'] = report_title
     ws_out.append(['المادة', 'اسم العميل', 'الكمية'])
+    row_types = {1: 'banner', 2: 'header'}
+    current_row = 3
+
     totals_per_item = {}
 
     for r in range(header_row + 1, ws_src.max_row + 1):
@@ -79,60 +146,20 @@ def format_sales_orders_custom(input_path, output_path, selected_items, report_t
         qty_clean = int(num_qty) if num_qty.is_integer() else round(num_qty, 2)
         totals_per_item[item_val] = totals_per_item.get(item_val, 0.0) + num_qty
         ws_out.append([item_val, client_val, qty_clean])
+        row_types[current_row] = 'body'
+        current_row += 1
 
     ws_out.append([])
-    total_rows_start = ws_out.max_row + 1
+    row_types[current_row] = 'spacer'
+    current_row += 1
+
     for item, total in totals_per_item.items():
         total_formatted = int(total) if float(total).is_integer() else round(total, 2)
         ws_out.append([f'مجموع {item}', 'الإجمالي', total_formatted])
+        row_types[current_row] = 'total'
+        current_row += 1
 
-    font_header = Font(name='Arial', size=18, bold=True, color='FFFFFF')
-    font_body = Font(name='Arial', size=18, bold=True, color='000000')
-    font_total = Font(name='Arial', size=18, bold=True, color='000000')
-    fill_header = PatternFill(start_color='000000', end_color='000000', fill_type='solid')
-    fill_zebra = PatternFill(start_color='F2F2F2', end_color='F2F2F2', fill_type='solid')
-    fill_total = PatternFill(start_color='E2E2E2', end_color='E2E2E2', fill_type='solid')
-    thin_side = Side(style='thin', color='000000')
-    double_side = Side(style='double', color='000000')
-    border_all = Border(left=thin_side, right=thin_side, top=thin_side, bottom=thin_side)
-    border_total = Border(left=thin_side, right=thin_side, top=thin_side, bottom=double_side)
-    center_alignment = Alignment(horizontal='center', vertical='center', wrap_text=True)
-
-    ws_out.row_dimensions[1].height = 36
-    for r in range(1, ws_out.max_row + 1):
-        if r > 1:
-            ws_out.row_dimensions[r].height = 34
-        is_header = r == 1
-        is_total_row = r >= total_rows_start
-        if not is_header and ws_out.cell(row=r, column=1).value is None:
-            ws_out.row_dimensions[r].height = 12
-            continue
-        for c in range(1, 4):
-            cell = ws_out.cell(row=r, column=c)
-            cell.alignment = center_alignment
-            if is_header:
-                cell.font = font_header
-                cell.border = border_all
-                cell.fill = fill_header
-            elif is_total_row:
-                cell.font = font_total
-                cell.border = border_total
-                cell.fill = fill_total
-            else:
-                cell.font = font_body
-                cell.border = border_all
-                if r % 2 == 0:
-                    cell.fill = fill_zebra
-
-    ws_out.column_dimensions['A'].width = 24
-    ws_out.column_dimensions['B'].width = 24
-    ws_out.column_dimensions['C'].width = 12
-    ws_out.page_margins.left = ws_out.page_margins.right = 0.0
-    ws_out.page_margins.top = ws_out.page_margins.bottom = 0.01
-    ws_out.page_setup.orientation = ws_out.ORIENTATION_PORTRAIT
-    ws_out.sheet_properties.pageSetUpPr.fitToPage = True
-    ws_out.page_setup.fitToWidth = 1
-    ws_out.page_setup.fitToHeight = 1
+    _apply_three_col_thermal_styles(ws_out, row_types)
     wb_out.save(output_path)
 
 
@@ -200,12 +227,14 @@ def format_by_client_grouped(
 
     wb_out = openpyxl.Workbook()
     ws_out = wb_out.active
-    ws_out.title = report_title
+    ws_out.title = report_title[:31]
     ws_out.views.sheetView[0].rightToLeft = True
-    ws_out.append(['اسم العميل', 'المادة', 'الكمية'])
 
-    row_types = {1: 'header'}
-    current_row = 2
+    ws_out.merge_cells('A1:C1')
+    ws_out['A1'] = report_title
+    ws_out.append(['اسم العميل', 'المادة', 'الكمية'])
+    row_types = {1: 'banner', 2: 'header'}
+    current_row = 3
 
     for item in ordered_items:
         clients_dict = grouped_data.get(item, {})
@@ -222,7 +251,7 @@ def format_by_client_grouped(
             item_sum = grand_totals[item]
             sum_clean = int(item_sum) if float(item_sum).is_integer() else round(item_sum, 2)
             ws_out.append(['الإجمالي', f'مجموع {item}', sum_clean])
-            row_types[current_row] = 'subtotal'
+            row_types[current_row] = 'total'
             current_row += 1
 
             ws_out.append([])
@@ -234,72 +263,29 @@ def format_by_client_grouped(
         row_types.pop(current_row - 1, None)
         current_row -= 1
 
-    font_header = Font(name='Arial', size=18, bold=True, color='FFFFFF')
-    font_body = Font(name='Arial', size=18, bold=True, color='000000')
-    font_total = Font(name='Arial', size=18, bold=True, color='000000')
-    fill_header = PatternFill(start_color='000000', end_color='000000', fill_type='solid')
-    fill_zebra = PatternFill(start_color='F2F2F2', end_color='F2F2F2', fill_type='solid')
-    fill_total = PatternFill(start_color='E2E2E2', end_color='E2E2E2', fill_type='solid')
-    thin_side = Side(style='thin', color='000000')
-    double_side = Side(style='double', color='000000')
-    border_all = Border(left=thin_side, right=thin_side, top=thin_side, bottom=thin_side)
-    border_total = Border(left=thin_side, right=thin_side, top=thin_side, bottom=double_side)
-    center_alignment = Alignment(horizontal='center', vertical='center', wrap_text=True)
-
-    ws_out.row_dimensions[1].height = 36
-    for r in range(1, ws_out.max_row + 1):
-        rtype = row_types.get(r, 'body')
-        if rtype == 'spacer':
-            ws_out.row_dimensions[r].height = 12
-            continue
-        ws_out.row_dimensions[r].height = 34 if r > 1 else 36
-
-        for c in range(1, 4):
-            cell = ws_out.cell(row=r, column=c)
-            cell.alignment = center_alignment
-            if rtype == 'header':
-                cell.font = font_header
-                cell.border = border_all
-                cell.fill = fill_header
-            elif rtype == 'subtotal':
-                cell.font = font_total
-                cell.border = border_total
-                cell.fill = fill_total
-            else:
-                cell.font = font_body
-                cell.border = border_all
-                if r % 2 == 0:
-                    cell.fill = fill_zebra
-
-    ws_out.column_dimensions['A'].width = 24
-    ws_out.column_dimensions['B'].width = 24
-    ws_out.column_dimensions['C'].width = 12
-    ws_out.page_margins.left = ws_out.page_margins.right = 0.0
-    ws_out.page_margins.top = ws_out.page_margins.bottom = 0.01
-    ws_out.page_setup.orientation = ws_out.ORIENTATION_PORTRAIT
-    ws_out.sheet_properties.pageSetUpPr.fitToPage = True
-    ws_out.page_setup.fitToWidth = 1
-    ws_out.page_setup.fitToHeight = 1
+    _apply_three_col_thermal_styles(ws_out, row_types)
     wb_out.save(output_path)
 
 
 def format_by_store_items_grouped(
     input_path,
     output_path,
-    keyword='هريسة',
+    selected_items=None,
+    keyword=None,
     exclude_keywords=None,
-    report_title='هريسة حسب المحل',
+    include_store_subtotal=False,
+    report_title='تقرير حسب المحل',
     remove_empty=True
 ):
     """
-    يستخرج كل مادة تحتوي على كلمة مفتاحية (مثل 'هريسة' مع استبعاد العبارات غير المطلوبة)
-    ويرتب النتائج حسب المحل (اسم العميل) بحيث تأتي جميع أصناف الهريسة الخاصة بكل محل
-    متتالية تحت بعضها مع مجموع لكل محل.
+    يستخرج المواد المحددة أو المطابقة لكلمة مفتاحية (مع استبعاد الكلمات المستثناة)
+    ويرتبها حسب المحل (اسم العميل) بحيث تظهر جميع أصناف المحل معاً متتالية.
     """
     wb_src = openpyxl.load_workbook(input_path, data_only=True)
     ws_src = wb_src.active
     header_row, col_item, col_client, col_qty = detect_sales_columns(ws_src)
 
+    selected_set = set(selected_items) if selected_items else None
     excluded_list = [kw.strip() for kw in (exclude_keywords or []) if kw and kw.strip()]
     store_items = {}
 
@@ -308,7 +294,13 @@ def format_by_store_items_grouped(
         if not item_val:
             continue
 
-        matched = (keyword in item_val if keyword else True) and not any(ex in item_val for ex in excluded_list)
+        if selected_set is not None:
+            matched = item_val in selected_set
+        elif keyword:
+            matched = keyword in item_val and not any(ex in item_val for ex in excluded_list)
+        else:
+            matched = not any(ex in item_val for ex in excluded_list)
+
         if not matched:
             continue
 
@@ -332,12 +324,14 @@ def format_by_store_items_grouped(
 
     wb_out = openpyxl.Workbook()
     ws_out = wb_out.active
-    ws_out.title = report_title
+    ws_out.title = report_title[:31]
     ws_out.views.sheetView[0].rightToLeft = True
-    ws_out.append(['اسم العميل', 'المادة', 'الكمية'])
 
-    row_types = {1: 'header'}
-    current_row = 2
+    ws_out.merge_cells('A1:C1')
+    ws_out['A1'] = report_title
+    ws_out.append(['اسم العميل', 'المادة', 'الكمية'])
+    row_types = {1: 'banner', 2: 'header'}
+    current_row = 3
 
     sorted_stores = sorted(store_items.keys(), key=lambda x: x.strip())
     for store in sorted_stores:
@@ -352,10 +346,11 @@ def format_by_store_items_grouped(
             store_total += qty
 
         if items_dict:
-            sum_clean = int(store_total) if float(store_total).is_integer() else round(store_total, 2)
-            ws_out.append([store, f'مجموع {store}', sum_clean])
-            row_types[current_row] = 'subtotal'
-            current_row += 1
+            if include_store_subtotal:
+                sum_clean = int(store_total) if float(store_total).is_integer() else round(store_total, 2)
+                ws_out.append([store, f'مجموع {store}', sum_clean])
+                row_types[current_row] = 'total'
+                current_row += 1
 
             ws_out.append([])
             row_types[current_row] = 'spacer'
@@ -366,56 +361,11 @@ def format_by_store_items_grouped(
         row_types.pop(current_row - 1, None)
         current_row -= 1
 
-    font_header = Font(name='Arial', size=18, bold=True, color='FFFFFF')
-    font_body = Font(name='Arial', size=18, bold=True, color='000000')
-    font_total = Font(name='Arial', size=18, bold=True, color='000000')
-    fill_header = PatternFill(start_color='000000', end_color='000000', fill_type='solid')
-    fill_zebra = PatternFill(start_color='F2F2F2', end_color='F2F2F2', fill_type='solid')
-    fill_total = PatternFill(start_color='E2E2E2', end_color='E2E2E2', fill_type='solid')
-    thin_side = Side(style='thin', color='000000')
-    double_side = Side(style='double', color='000000')
-    border_all = Border(left=thin_side, right=thin_side, top=thin_side, bottom=thin_side)
-    border_total = Border(left=thin_side, right=thin_side, top=thin_side, bottom=double_side)
-    center_alignment = Alignment(horizontal='center', vertical='center', wrap_text=True)
-
-    ws_out.row_dimensions[1].height = 36
-    for r in range(1, ws_out.max_row + 1):
-        rtype = row_types.get(r, 'body')
-        if rtype == 'spacer':
-            ws_out.row_dimensions[r].height = 12
-            continue
-        ws_out.row_dimensions[r].height = 34 if r > 1 else 36
-
-        for c in range(1, 4):
-            cell = ws_out.cell(row=r, column=c)
-            cell.alignment = center_alignment
-            if rtype == 'header':
-                cell.font = font_header
-                cell.border = border_all
-                cell.fill = fill_header
-            elif rtype == 'subtotal':
-                cell.font = font_total
-                cell.border = border_total
-                cell.fill = fill_total
-            else:
-                cell.font = font_body
-                cell.border = border_all
-                if r % 2 == 0:
-                    cell.fill = fill_zebra
-
-    ws_out.column_dimensions['A'].width = 24
-    ws_out.column_dimensions['B'].width = 24
-    ws_out.column_dimensions['C'].width = 12
-    ws_out.page_margins.left = ws_out.page_margins.right = 0.0
-    ws_out.page_margins.top = ws_out.page_margins.bottom = 0.01
-    ws_out.page_setup.orientation = ws_out.ORIENTATION_PORTRAIT
-    ws_out.sheet_properties.pageSetUpPr.fitToPage = True
-    ws_out.page_setup.fitToWidth = 1
-    ws_out.page_setup.fitToHeight = 1
+    _apply_three_col_thermal_styles(ws_out, row_types)
     wb_out.save(output_path)
 
 
-def format_standard_two_column_sheet(input_path, output_path, report_title):
+def format_standard_two_column_sheet(input_path, output_path, report_title, include_grand_total=False):
     wb_src = openpyxl.load_workbook(input_path, data_only=True)
     ws_src = wb_src.active
     data = []
@@ -426,35 +376,59 @@ def format_standard_two_column_sheet(input_path, output_path, report_title):
                 item_name = valid_vals[0]
                 qty = valid_vals[-1]
                 data.append([item_name, qty])
+
     wb_out = openpyxl.Workbook()
     ws_out = wb_out.active
-    ws_out.title = report_title
+    ws_out.title = report_title[:31]
     ws_out.views.sheetView[0].rightToLeft = True
+
     ws_out.merge_cells('A1:B1')
     ws_out['A1'] = report_title
-    ws_out['A2'] = 'اسم المادة'
-    ws_out['B2'] = 'المطلوب'
+    ws_out.append(['اسم المادة', 'المطلوب'])
+
+    total_sum = 0.0
     for r in data:
         item_name, qty = (r[0], r[1])
         if item_name in ('اسم المادة', None) or str(item_name).strip() == '':
             continue
         try:
             val_float = float(qty)
+            total_sum += val_float
             formatted_qty = int(val_float) if val_float.is_integer() else round(val_float, 2)
         except (ValueError, TypeError):
             formatted_qty = qty
         ws_out.append([item_name, formatted_qty])
-    font_title = Font(name='Arial', size=18, bold=True)
+
+    total_row_idx = None
+    if include_grand_total:
+        total_clean = int(total_sum) if float(total_sum).is_integer() else round(total_sum, 2)
+        ws_out.append(['المجموع الكلي', total_clean])
+        total_row_idx = ws_out.max_row
+
+    font_title = Font(name='Arial', size=18, bold=True, color='FFFFFF')
     font_header = Font(name='Arial', size=18, bold=True, color='FFFFFF')
-    font_body = Font(name='Arial', size=18, bold=True)
+    font_body = Font(name='Arial', size=18, bold=True, color='000000')
+    font_total = Font(name='Arial', size=18, bold=True, color='000000')
+
+    fill_title = PatternFill(start_color='1E293B', end_color='1E293B', fill_type='solid')
     fill_header = PatternFill(start_color='000000', end_color='000000', fill_type='solid')
     fill_zebra = PatternFill(start_color='F2F2F2', end_color='F2F2F2', fill_type='solid')
+    fill_total = PatternFill(start_color='E2E2E2', end_color='E2E2E2', fill_type='solid')
+
     thin_side = Side(style='thin', color='000000')
+    double_side = Side(style='double', color='000000')
     border_all = Border(left=thin_side, right=thin_side, top=thin_side, bottom=thin_side)
+    border_total = Border(left=thin_side, right=thin_side, top=thin_side, bottom=double_side)
     center_align = Alignment(horizontal='center', vertical='center', wrap_text=True)
+
     ws_out.row_dimensions[1].height = 38
-    ws_out['A1'].font = font_title
-    ws_out['A1'].alignment = center_align
+    for c in range(1, 3):
+        cell = ws_out.cell(row=1, column=c)
+        cell.font = font_title
+        cell.fill = fill_title
+        cell.alignment = center_align
+        cell.border = border_all
+
     ws_out.row_dimensions[2].height = 36
     for c in range(1, 3):
         cell = ws_out.cell(row=2, column=c)
@@ -462,15 +436,23 @@ def format_standard_two_column_sheet(input_path, output_path, report_title):
         cell.fill = fill_header
         cell.alignment = center_align
         cell.border = border_all
+
     for r in range(3, ws_out.max_row + 1):
         ws_out.row_dimensions[r].height = 34
+        is_total = (total_row_idx is not None and r == total_row_idx)
         for c in range(1, 3):
             cell = ws_out.cell(row=r, column=c)
-            cell.font = font_body
             cell.alignment = center_align
-            cell.border = border_all
-            if r % 2 == 1:
-                cell.fill = fill_zebra
+            if is_total:
+                cell.font = font_total
+                cell.fill = fill_total
+                cell.border = border_total
+            else:
+                cell.font = font_body
+                cell.border = border_all
+                if r % 2 == 1:
+                    cell.fill = fill_zebra
+
     ws_out.column_dimensions['A'].width = 32
     ws_out.column_dimensions['B'].width = 18
     ws_out.page_margins.left = ws_out.page_margins.right = 0.0
@@ -797,11 +779,25 @@ class App(ctk.CTk):
             path_hareesa,
             keyword='هريسة',
             exclude_keywords=['علبة هريسة', 'صحون فلين هريسة', 'قطر هريسة'],
+            include_store_subtotal=False,
             report_title='هريسة حسب المحل',
             remove_empty=self.chk_var.get()
         )
         if direct_print:
             print_excel_file(path_hareesa)
+
+    def _export_mahalaya_and_ghraybeh_by_store(self, file_path, output_dir, direct_print):
+        path_both = os.path.join(output_dir, 'جاهز_للطباعة_محلاية_وغريبة.xlsx')
+        format_by_store_items_grouped(
+            file_path,
+            path_both,
+            selected_items=['محلاية', 'غريبة بالقشطة'],
+            include_store_subtotal=False,
+            report_title='غريبة ومحلاية',
+            remove_empty=self.chk_var.get()
+        )
+        if direct_print:
+            print_excel_file(path_both)
 
     def process_files(self):
         if not self.current_files:
@@ -818,15 +814,22 @@ class App(ctk.CTk):
 
             if detected_type in ['ورقة الفرن', 'هرايس بانواعها', 'مستودع الجاهز']:
                 try:
+                    include_total = False
                     if detected_type == 'هرايس بانواعها':
                         out_name = 'جاهز_للطباعة_هرايس.xlsx'
+                        include_total = True
                     elif detected_type == 'مستودع الجاهز':
                         out_name = 'جاهز_للطباعة_مستودع_الجاهز.xlsx'
                     else:
                         out_name = 'جاهز_للطباعة_ورقة_الفرن.xlsx'
 
                     save_path = os.path.join(output_dir, out_name)
-                    format_standard_two_column_sheet(file_path, save_path, detected_type)
+                    format_standard_two_column_sheet(
+                        file_path,
+                        save_path,
+                        detected_type,
+                        include_grand_total=include_total
+                    )
                     if direct_print:
                         print_excel_file(save_path)
                     processed_count += 1
@@ -840,16 +843,7 @@ class App(ctk.CTk):
                     continue
             elif detected_type == 'محلاية + خمس مواد':
                 try:
-                    path_both = os.path.join(output_dir, 'جاهز_للطباعة_محلاية_وغريبة.xlsx')
-                    format_sales_orders_custom(
-                        file_path,
-                        path_both,
-                        selected_items=['محلاية', 'غريبة بالقشطة'],
-                        report_title='محلاية + غريبة',
-                        remove_empty=self.chk_var.get()
-                    )
-                    if direct_print:
-                        print_excel_file(path_both)
+                    self._export_mahalaya_and_ghraybeh_by_store(file_path, output_dir, direct_print)
 
                     five_items_set = {'كنافة ناعمة', 'غاز سائل كبير', 'كريمة', 'عش لحمة نية', 'عش البلبل فستق نية'}
                     path_five = os.path.join(output_dir, 'جاهز_للطباعة_خمس_مواد.xlsx')
