@@ -1,4 +1,6 @@
+from difflib import SequenceMatcher
 import os
+import re
 import sys
 import platform
 import subprocess
@@ -7,6 +9,116 @@ from tkinter import filedialog, messagebox
 import customtkinter as ctk
 import openpyxl
 from openpyxl.styles import Font, Alignment, Border, Side, PatternFill
+
+
+# قائمة أسماء المحلات المعتمدة (17 محل) لتصحيح النقص أو الأخطاء الإملائية الخفيفة في اسم ملف الإكسل عند التحويل إلى TXT
+KNOWN_STORES = [
+    'فيكتوريا',
+    'قصور',
+    'حميدية',
+    'عرنوس',
+    'برامكة',
+    'وليد',
+    'حجاز',
+    'مزة',
+    'مشروع دمر',
+    'كفرسوسة',
+    'ضاحية قدسيا',
+    'قدسيا',
+    'دمر البلد',
+    'هدى',
+    'جلاء',
+    'شيخ سعد',
+    'جرمانا',
+]
+
+
+def normalize_arabic_for_match(text):
+    s = str(text or '').strip().lower()
+    s = re.sub(r'[إأآا]', 'ا', s)
+    s = re.sub(r'ى', 'ي', s)
+    s = re.sub(r'ة', 'ه', s)
+    s = re.sub(r'[^\w\s\u0600-\u06FF]+', ' ', s)
+    s = re.sub(r'\s+', ' ', s).strip()
+    return s
+
+
+def resolve_store_filename(raw_base_name, known_stores=None, threshold=0.68):
+    stores = known_stores if known_stores is not None else KNOWN_STORES
+    cleaned_raw = sanitize_filename(raw_base_name)
+    if not stores or not cleaned_raw:
+        return cleaned_raw
+
+    norm_raw = normalize_arabic_for_match(cleaned_raw)
+    if not norm_raw:
+        return cleaned_raw
+
+    # ترتيب الأسماء من الأطول إلى الأقصر حتى تُطابق "ضاحية قدسيا" قبل "قدسيا" و"مشروع دمر" قبل "دمر البلد"
+    ordered_stores = sorted(
+        stores,
+        key=lambda x: len(normalize_arabic_for_match(x)),
+        reverse=True
+    )
+
+    # 1. مطابقة مباشرة: إذا احتوى اسم الملف على اسم محل معروف كما هو أو بعد التطبيع
+    for store in ordered_stores:
+        clean_store = sanitize_filename(store)
+        norm_store = normalize_arabic_for_match(clean_store)
+        if clean_store and clean_store in cleaned_raw:
+            return clean_store
+        if norm_store and norm_store in norm_raw:
+            return clean_store
+
+    # 2. مطابقة تقريبية للحروف الناقصة أو الأخطاء الإملائية البسيطة
+    best_store = None
+    best_score = 0.0
+
+    for store in ordered_stores:
+        clean_store = sanitize_filename(store)
+        norm_store = normalize_arabic_for_match(clean_store)
+        if not norm_store:
+            continue
+
+        ratio_full = SequenceMatcher(None, norm_raw, norm_store).ratio()
+
+        best_window = ratio_full
+        store_len = len(norm_store)
+        if len(norm_raw) > store_len and store_len >= 3:
+            for start in range(0, len(norm_raw) - store_len + 1):
+                chunk = norm_raw[start:start + store_len]
+                score = SequenceMatcher(None, chunk, norm_store).ratio()
+                if score > best_window:
+                    best_window = score
+
+        score = max(ratio_full, best_window * 0.96)
+        if score > best_score:
+            best_score = score
+            best_store = clean_store
+
+    if best_store and best_score >= threshold:
+        return best_store
+
+    return cleaned_raw
+
+
+def sanitize_filename(name):
+    cleaned = re.sub(r'[\\/:*?"<>|]+', ' ', str(name or '')).strip()
+    cleaned = re.sub(r'\s+', ' ', cleaned)
+    return cleaned
+
+
+def get_unique_txt_path(directory, base_name):
+    safe_name = sanitize_filename(base_name) or 'ملف_محول'
+    candidate = os.path.join(directory, f'{safe_name}.txt')
+    if not os.path.exists(candidate):
+        return candidate
+
+    counter = 2
+    while True:
+        candidate = os.path.join(directory, f'{safe_name} ({counter}).txt')
+        if not os.path.exists(candidate):
+            return candidate
+        counter += 1
 
 
 def format_txt_cell(v):
@@ -277,10 +389,6 @@ def format_by_store_items_grouped(
     report_title='تقرير حسب المحل',
     remove_empty=True
 ):
-    """
-    يستخرج المواد المحددة أو المطابقة لكلمة مفتاحية (مع استبعاد الكلمات المستثناة)
-    ويرتبها حسب المحل (اسم العميل) بحيث تظهر جميع أصناف المحل معاً متتالية.
-    """
     wb_src = openpyxl.load_workbook(input_path, data_only=True)
     ws_src = wb_src.active
     header_row, col_item, col_client, col_qty = detect_sales_columns(ws_src)
@@ -894,7 +1002,8 @@ class App(ctk.CTk):
 
                 source_dir = os.path.dirname(file_path)
                 base_name = os.path.splitext(file_name)[0]
-                out_txt_path = os.path.join(source_dir, f'{base_name}.txt')
+                resolved_name = resolve_store_filename(base_name)
+                out_txt_path = get_unique_txt_path(source_dir, resolved_name)
 
                 with open(out_txt_path, 'w', encoding='utf-16') as f:
                     for row in ws.iter_rows(values_only=True):
@@ -916,7 +1025,7 @@ class App(ctk.CTk):
         if not failed_files:
             messagebox.showinfo(
                 'نجاح التحويل',
-                f'تم تحويل {success_count} ملف بنجاح!\nتم حفظ ملفات TXT في نفس مجلد ملفات الإكسل الأصلية.'
+                f'تم تحويل {success_count} ملف بنجاح!\nتم حفظ ملفات TXT بأسماء المحلات في نفس مجلد ملفات الإكسل الأصلية.'
             )
         else:
             errors_text = '\n'.join(failed_files)
